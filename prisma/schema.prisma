@@ -234,6 +234,8 @@ model Whiteboard {
   id             String   @id @default(cuid())
   organizationId String
   title          String
+  theme          String   @default("grid")
+  documentId     String?
   archived       Boolean  @default(false)
   authorId       String
   createdAt      DateTime @default(now())
@@ -249,16 +251,23 @@ model Whiteboard {
 model WhiteboardNote {
   id           String   @id @default(cuid())
   whiteboardId String
+  kind         String   @default("note")
   text         String   @default("")
   x            Int      @default(8)
   y            Int      @default(8)
+  width        Int      @default(176)
+  height       Int      @default(120)
   color        String   @default("amber")
+  taskId       String?
+  meta         String   @default("{}")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   whiteboard Whiteboard @relation(fields: [whiteboardId], references: [id], onDelete: Cascade)
+  task       Task?      @relation(fields: [taskId], references: [id], onDelete: SetNull)
 
   @@index([whiteboardId])
+  @@index([taskId])
 }
 
 model Form {
@@ -465,8 +474,24 @@ model Task {
   assignees   TaskAssignee[]
   checklists  Checklist[]
   comments    Comment[]
-  activities  Activity[]
-  timeEntries TimeEntry[]
+  activities    Activity[]
+  timeEntries   TimeEntry[]
+  boardNotes    WhiteboardNote[]
+  blocking      TaskDependency[] @relation("DependencyBlocker")
+  blockedBy     TaskDependency[] @relation("DependencyBlocked")
+}
+
+model TaskDependency {
+  id        String   @id @default(cuid())
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+
+  blocker Task @relation("DependencyBlocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked Task @relation("DependencyBlocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+  @@index([blockedId])
 }
 
 model TaskAssignee {

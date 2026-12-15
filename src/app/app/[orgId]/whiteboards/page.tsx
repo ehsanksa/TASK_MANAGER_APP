@@ -18,7 +18,9 @@ export default async function WhiteboardsPage({ params }: { params: Promise<{ or
     <div className="mx-auto max-w-3xl space-y-6 p-4 md:p-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Whiteboards</h1>
-        <p className="text-sm text-muted-foreground">Boards of notes for this organization.</p>
+        <p className="text-sm text-muted-foreground">
+          Canvas for notes, frames, task cards, and connectors. A connector between task cards saves a blocking dependency.
+        </p>
       </div>
       {can(role, "create") ? (
         <NamedCreate orgId={orgId} path="whiteboards" label="Whiteboard" placeholder="New whiteboard title" />

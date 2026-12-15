@@ -7,6 +7,7 @@ const patchSchema = z.object({
   orgId: z.string().min(1),
   title: z.string().trim().min(1).max(200).optional(),
   archived: z.boolean().optional(),
+  theme: z.enum(["grid", "dots", "plain", "dark"]).optional(),
 });
 
 type RouteContext = { params: Promise<{ whiteboardId: string }> };
@@ -34,7 +35,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const whiteboard = await prisma.whiteboard.update({
     where: { id: whiteboardId },
-    data: { title: parsed.data.title, archived: parsed.data.archived },
+    data: { title: parsed.data.title, archived: parsed.data.archived, theme: parsed.data.theme },
   });
   return NextResponse.json(whiteboard);
 }
