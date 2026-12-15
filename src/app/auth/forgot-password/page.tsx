@@ -12,7 +12,6 @@ export default function ForgotPasswordPage() {
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
-  const [resetPath, setResetPath] = useState<string | null>(null);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -37,8 +36,6 @@ export default function ForgotPasswordPage() {
       setError(data.error || "Could not start a reset");
       return;
     }
-    const data = await res.json();
-    setResetPath(data.resetPath ?? null);
     setSent(true);
   }
 
@@ -67,16 +64,9 @@ export default function ForgotPasswordPage() {
               <h2 className="font-medium">Check your inbox</h2>
             </div>
             <p className="text-sm text-muted-foreground">
-              {resetPath
-                ? "This app has no mail server, so the reset link is ready here. It expires in one hour."
-                : "If an account exists for that email, a reset link is issued. No matching account was found."}
+              If an account exists for that email, reset instructions were queued. They expire in one hour.
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
-              {resetPath ? (
-                <Button asChild>
-                  <Link href={resetPath}>Choose a new password</Link>
-                </Button>
-              ) : null}
               <Button variant="outline" asChild>
                 <Link href="/auth/login">Back to sign in</Link>
               </Button>

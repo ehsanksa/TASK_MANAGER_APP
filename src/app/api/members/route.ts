@@ -7,6 +7,7 @@ import { publicUserSelect } from "@/lib/hierarchy";
 import { requireOrgMembership } from "@/lib/api-helpers";
 import { grantOrInvite } from "@/lib/invites";
 import { hasRoleAtLeast } from "@/lib/permissions";
+import { writeAudit } from "@/lib/audit";
 
 export async function GET(request: NextRequest) {
   const session = await auth();
@@ -83,6 +84,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "That person is already a member" }, { status: 409 });
   }
 
+  await writeAudit({
+    organizationId: org.id,
+    actorId: access.session.user.id,
+    action: result.status === "invited" ? "member.invited" : "member.joined",
+    targetType: "member",
+    targetId: "userId" in result ? result.userId : null,
+    metadata: { email: parsed.data.email.toLowerCase(), role },
+  });
+
   return NextResponse.json(result, { status: 201 });
 }
 
@@ -126,6 +136,16 @@ export async function PATCH(request: NextRequest) {
     data: { role: parsed.data.role },
     include: { user: { select: publicUserSelect } },
   });
+  if (membership.role !== parsed.data.role) {
+    await writeAudit({
+      organizationId: membership.organizationId,
+      actorId: access.session.user.id,
+      action: "member.role_changed",
+      targetType: "membership",
+      targetId: membership.id,
+      metadata: { userId: membership.userId, from: membership.role, to: parsed.data.role },
+    });
+  }
   return NextResponse.json({
     ...updated.user,
     role: updated.role,

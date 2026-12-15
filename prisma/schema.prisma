@@ -63,6 +63,7 @@ model User {
   theme              String    @default("system")
   density            String    @default("comfortable")
   notificationPrefs  String    @default("{}")
+  tokenVersion       Int       @default(0)
   emailVerified      DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -85,6 +86,8 @@ model User {
   whiteboards        Whiteboard[]        @relation("WhiteboardAuthor")
   forms              Form[]              @relation("FormAuthor")
   formSubmissions    FormSubmission[]    @relation("FormSubmitter")
+  apiKeys            ApiKey[]
+  auditEvents        AuditEvent[]        @relation("AuditActor")
 }
 
 model Account {
@@ -144,6 +147,8 @@ model Organization {
   goals       Goal[]
   whiteboards Whiteboard[]
   forms       Form[]
+  apiKeys     ApiKey[]
+  auditEvents AuditEvent[]
 }
 
 model Document {
@@ -577,6 +582,64 @@ model Favorite {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, targetType, targetId])
+}
+
+model OutboundMessage {
+  id        String   @id @default(cuid())
+  toEmail   String
+  subject   String
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([toEmail, createdAt])
+}
+
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  prefix         String
+  keyHash        String    @unique
+  scopes         String    @default("[]")
+  createdById    String
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User            @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  requests     ApiRequestLog[]
+
+  @@index([organizationId, revokedAt])
+}
+
+model ApiRequestLog {
+  id        String   @id @default(cuid())
+  apiKeyId  String
+  method    String
+  path      String
+  status    Int
+  createdAt DateTime @default(now())
+
+  apiKey ApiKey @relation(fields: [apiKeyId], references: [id], onDelete: Cascade)
+
+  @@index([apiKeyId, createdAt])
+}
+
+model AuditEvent {
+  id             String   @id @default(cuid())
+  organizationId String?
+  actorId        String?
+  action         String
+  targetType     String
+  targetId       String?
+  metadata       String   @default("{}")
+  createdAt      DateTime @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        User?         @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
 }
 
 model SavedView {

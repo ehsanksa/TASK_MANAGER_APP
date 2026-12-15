@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { taskInclude } from "@/lib/hierarchy";
 import { getOrgIdFromList, requireOrgMembership } from "@/lib/api-helpers";
 import { notifyTaskUsers } from "@/lib/notify";
+import { assigneesBelongToOrg } from "@/lib/org-members";
 
 const createSchema = z.object({
   orgId: z.string().min(1),
@@ -95,6 +96,10 @@ export async function POST(request: Request) {
 
     const access = await requireOrgMembership(parsed.data.orgId, "create");
     if ("error" in access) return access.error;
+
+    if (parsed.data.assigneeIds?.length && !(await assigneesBelongToOrg(parsed.data.orgId, parsed.data.assigneeIds))) {
+      return NextResponse.json({ error: "Assignees must be members of this organization" }, { status: 400 });
+    }
 
     let statusId = parsed.data.statusId || null;
     if (!statusId) {

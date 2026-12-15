@@ -83,9 +83,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (!token.id) return token;
       const account = await prisma.user.findUnique({
         where: { id: token.id as string },
-        select: { id: true },
+        select: { id: true, tokenVersion: true },
       });
       if (!account) return null;
+      const presented = typeof token.tokenVersion === "number" ? token.tokenVersion : 0;
+      if (presented !== account.tokenVersion) return null;
+      token.tokenVersion = account.tokenVersion;
       return token;
     },
     async session({ session, token }) {

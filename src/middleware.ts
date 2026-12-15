@@ -10,6 +10,9 @@ function isPublicPage(pathname: string) {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (pathname.startsWith("/api/v1/")) {
+    return NextResponse.next();
+  }
   const isPublicApi = pathname.startsWith("/api/auth/");
   const token = await getToken({
     req: request,

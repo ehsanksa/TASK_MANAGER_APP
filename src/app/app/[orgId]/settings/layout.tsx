@@ -10,6 +10,8 @@ const orgLinks = [
   { href: "../organization-settings/general", label: "Organization" },
   { href: "../organization-settings/members", label: "Members" },
   { href: "../organization-settings/roles", label: "Roles" },
+  { href: "settings/api", label: "API" },
+  { href: "settings/audit", label: "Audit log" },
 ];
 
 export default async function SettingsLayout({

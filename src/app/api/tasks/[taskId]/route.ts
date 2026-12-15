@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { taskInclude } from "@/lib/hierarchy";
 import { getOrgIdFromList, getOrgIdFromTask, requireOrgMembership } from "@/lib/api-helpers";
 import { notifyTaskUsers } from "@/lib/notify";
+import { assigneesBelongToOrg } from "@/lib/org-members";
 
 const patchSchema = z.object({
   orgId: z.string().optional(),
@@ -71,6 +72,10 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     const access = await requireOrgMembership(orgId, "edit");
     if ("error" in access) return access.error;
+
+    if (parsed.data.assigneeIds && !(await assigneesBelongToOrg(orgId, parsed.data.assigneeIds))) {
+      return NextResponse.json({ error: "Assignees must be members of this organization" }, { status: 400 });
+    }
 
     const changes: string[] = [];
     const data: Record<string, unknown> = {};

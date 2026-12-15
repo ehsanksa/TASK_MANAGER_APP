@@ -23,5 +23,6 @@ declare module "next-auth/jwt" {
     orgId?: string;
     orgSlug?: string;
     role?: string;
+    tokenVersion?: number;
   }
 }

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { publicUserSelect } from "@/lib/hierarchy";
 import { getOrgIdFromTask, requireOrgMembership } from "@/lib/api-helpers";
+import { assigneesBelongToOrg } from "@/lib/org-members";
 
 const bulkSchema = z.object({
   orgId: z.string().min(1),
@@ -27,6 +28,10 @@ export async function PATCH(request: Request) {
 
     const access = await requireOrgMembership(parsed.data.orgId, "edit");
     if ("error" in access) return access.error;
+
+    if (parsed.data.assigneeIds && !(await assigneesBelongToOrg(parsed.data.orgId, parsed.data.assigneeIds))) {
+      return NextResponse.json({ error: "Assignees must be members of this organization" }, { status: 400 });
+    }
 
     const tasks = await prisma.task.findMany({
       where: { id: { in: parsed.data.ids } },
