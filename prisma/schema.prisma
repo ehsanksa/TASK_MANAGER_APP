@@ -1,0 +1,568 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  ORG_OWNER
+  ADMINISTRATOR
+  WORKSPACE_ADMIN
+  SPACE_ADMIN
+  DEPARTMENT_MANAGER
+  PROJECT_MANAGER
+  TEAM_LEADER
+  MEMBER
+  EXTERNAL_GUEST
+}
+
+enum Priority {
+  URGENT
+  HIGH
+  NORMAL
+  LOW
+}
+
+enum StatusCategory {
+  NOT_STARTED
+  ACTIVE
+  DONE
+  CLOSED
+}
+
+enum Visibility {
+  PRIVATE
+  RESTRICTED
+  ORGANIZATION
+}
+
+enum NotificationType {
+  ASSIGNED
+  MENTION
+  COMMENT
+  STATUS_CHANGE
+  DUE_SOON
+  APPROVAL
+  REMINDER
+  GENERAL
+}
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String
+  passwordHash   String
+  image          String?
+  jobTitle       String?
+  bio            String?
+  timezone       String    @default("UTC")
+  theme              String    @default("system")
+  density            String    @default("comfortable")
+  notificationPrefs  String    @default("{}")
+  emailVerified      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  memberships        Membership[]
+  assignedTasks      TaskAssignee[]
+  createdTasks       Task[]              @relation("TaskCreator")
+  comments           Comment[]
+  notifications      Notification[]
+  activities         Activity[]
+  favorites          Favorite[]
+  accounts           Account[]
+  sessions           Session[]
+  ownedOrganizations Organization[]      @relation("OrgOwner")
+  documents          Document[]          @relation("DocumentAuthor")
+  channelsCreated    Channel[]           @relation("ChannelCreator")
+  chatMessages       ChatMessage[]       @relation("ChatMessageAuthor")
+  timeEntries        TimeEntry[]         @relation("TimeEntryUser")
+  goalsOwned         Goal[]              @relation("GoalOwner")
+  whiteboards        Whiteboard[]        @relation("WhiteboardAuthor")
+  forms              Form[]              @relation("FormAuthor")
+  formSubmissions    FormSubmission[]    @relation("FormSubmitter")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Organization {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  logo        String?
+  size        String?
+  brandColor  String   @default("#6366F1")
+  ownerId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner       User         @relation("OrgOwner", fields: [ownerId], references: [id])
+  memberships Membership[]
+  workspaces  Workspace[]
+  teams       Team[]
+  invitations Invitation[]
+  documents   Document[]
+  channels    Channel[]
+  timeEntries TimeEntry[]
+  goals       Goal[]
+  whiteboards Whiteboard[]
+  forms       Form[]
+}
+
+model Document {
+  id             String   @id @default(cuid())
+  organizationId String
+  title          String
+  body           String   @default("")
+  archived       Boolean  @default(false)
+  authorId       String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  author       User         @relation("DocumentAuthor", fields: [authorId], references: [id])
+
+  @@index([organizationId, archived])
+}
+
+model Channel {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  archived       Boolean  @default(false)
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User          @relation("ChannelCreator", fields: [createdById], references: [id])
+  messages     ChatMessage[]
+
+  @@index([organizationId, archived])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  channelId String
+  authorId  String
+  body      String
+  createdAt DateTime @default(now())
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  author  User    @relation("ChatMessageAuthor", fields: [authorId], references: [id])
+
+  @@index([channelId, createdAt])
+}
+
+model TimeEntry {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  taskId         String?
+  workDate       DateTime
+  minutes        Int
+  note           String   @default("")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation("TimeEntryUser", fields: [userId], references: [id])
+  task         Task?        @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, workDate])
+  @@index([userId, workDate])
+}
+
+model Goal {
+  id             String    @id @default(cuid())
+  organizationId String
+  title          String
+  description    String    @default("")
+  target         Int       @default(1)
+  current        Int       @default(0)
+  unit           String    @default("")
+  dueDate        DateTime?
+  archived       Boolean   @default(false)
+  ownerId        String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  owner        User         @relation("GoalOwner", fields: [ownerId], references: [id])
+
+  @@index([organizationId, archived])
+}
+
+model Whiteboard {
+  id             String   @id @default(cuid())
+  organizationId String
+  title          String
+  archived       Boolean  @default(false)
+  authorId       String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  author       User             @relation("WhiteboardAuthor", fields: [authorId], references: [id])
+  notes        WhiteboardNote[]
+
+  @@index([organizationId, archived])
+}
+
+model WhiteboardNote {
+  id           String   @id @default(cuid())
+  whiteboardId String
+  text         String   @default("")
+  x            Int      @default(8)
+  y            Int      @default(8)
+  color        String   @default("amber")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  whiteboard Whiteboard @relation(fields: [whiteboardId], references: [id], onDelete: Cascade)
+
+  @@index([whiteboardId])
+}
+
+model Form {
+  id             String   @id @default(cuid())
+  organizationId String
+  title          String
+  archived       Boolean  @default(false)
+  authorId       String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  author       User             @relation("FormAuthor", fields: [authorId], references: [id])
+  fields       FormField[]
+  submissions  FormSubmission[]
+
+  @@index([organizationId, archived])
+}
+
+model FormField {
+  id        String  @id @default(cuid())
+  formId    String
+  label     String
+  required  Boolean @default(false)
+  sortOrder Int     @default(0)
+
+  form Form @relation(fields: [formId], references: [id], onDelete: Cascade)
+
+  @@index([formId])
+}
+
+model FormSubmission {
+  id          String   @id @default(cuid())
+  formId      String
+  answers     String   @default("{}")
+  submitterId String
+  createdAt   DateTime @default(now())
+
+  form      Form @relation(fields: [formId], references: [id], onDelete: Cascade)
+  submitter User @relation("FormSubmitter", fields: [submitterId], references: [id])
+
+  @@index([formId, createdAt])
+}
+
+model Invitation {
+  id             String   @id @default(cuid())
+  email          String
+  organizationId String
+  role           Role     @default(MEMBER)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([email, organizationId])
+}
+
+model Membership {
+  id             String   @id @default(cuid())
+  userId         String
+  organizationId String
+  role           Role     @default(MEMBER)
+  createdAt      DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+}
+
+model Team {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  icon           String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members      TeamMember[]
+}
+
+model TeamMember {
+  id     String @id @default(cuid())
+  teamId String
+  userId String
+  role   String @default("member")
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+}
+
+model Workspace {
+  id             String     @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  icon           String     @default("briefcase")
+  color          String     @default("#6366F1")
+  visibility     Visibility @default(ORGANIZATION)
+  sortOrder      Int        @default(0)
+  archived       Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  spaces       Space[]
+}
+
+model Space {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  description String?
+  icon        String   @default("layers")
+  color       String   @default("#6366F1")
+  sortOrder   Int      @default(0)
+  archived    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  folders   Folder[]
+  lists     List[]
+}
+
+model Folder {
+  id          String   @id @default(cuid())
+  spaceId     String
+  parentId    String?
+  name        String
+  description String?
+  icon        String   @default("folder")
+  color       String?
+  sortOrder   Int      @default(0)
+  archived    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  space   Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  parent  Folder?  @relation("FolderTree", fields: [parentId], references: [id])
+  children Folder[] @relation("FolderTree")
+  lists   List[]
+}
+
+model List {
+  id          String   @id @default(cuid())
+  spaceId     String?
+  folderId    String?
+  name        String
+  description String?
+  icon        String   @default("list")
+  color       String?
+  sortOrder   Int      @default(0)
+  archived    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  space    Space?   @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  folder   Folder?  @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  statuses Status[]
+  tasks    Task[]
+  views    SavedView[]
+}
+
+model Status {
+  id        String         @id @default(cuid())
+  listId    String
+  name      String
+  color     String         @default("#64748B")
+  category  StatusCategory @default(NOT_STARTED)
+  sortOrder Int            @default(0)
+
+  list  List   @relation(fields: [listId], references: [id], onDelete: Cascade)
+  tasks Task[]
+}
+
+model Task {
+  id           String    @id @default(cuid())
+  listId       String
+  statusId     String?
+  parentId     String?
+  title        String
+  description  String?
+  priority     Priority  @default(NORMAL)
+  startDate    DateTime?
+  dueDate      DateTime?
+  estimateMin  Int?
+  progress     Int       @default(0)
+  tags         String    @default("[]")
+  sortOrder    Int       @default(0)
+  completedAt  DateTime?
+  archived     Boolean   @default(false)
+  creatorId    String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  list        List           @relation(fields: [listId], references: [id], onDelete: Cascade)
+  status      Status?        @relation(fields: [statusId], references: [id])
+  parent      Task?          @relation("Subtasks", fields: [parentId], references: [id])
+  subtasks    Task[]         @relation("Subtasks")
+  creator     User           @relation("TaskCreator", fields: [creatorId], references: [id])
+  assignees   TaskAssignee[]
+  checklists  Checklist[]
+  comments    Comment[]
+  activities  Activity[]
+  timeEntries TimeEntry[]
+}
+
+model TaskAssignee {
+  id     String @id @default(cuid())
+  taskId String
+  userId String
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+}
+
+model Checklist {
+  id        String   @id @default(cuid())
+  taskId    String
+  name      String   @default("Checklist")
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  task  Task            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  items ChecklistItem[]
+}
+
+model ChecklistItem {
+  id          String   @id @default(cuid())
+  checklistId String
+  text        String
+  completed   Boolean  @default(false)
+  sortOrder   Int      @default(0)
+
+  checklist Checklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  taskId    String
+  authorId  String
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  task   Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+}
+
+model Activity {
+  id        String   @id @default(cuid())
+  taskId    String?
+  orgId     String?
+  actorId   String
+  action    String
+  details   String?
+  createdAt DateTime @default(now())
+
+  task  Task? @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actor User  @relation(fields: [actorId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  orgId     String?
+  type      NotificationType @default(GENERAL)
+  title     String
+  body      String?
+  link      String?
+  read      Boolean          @default(false)
+  archived  Boolean          @default(false)
+  snoozedUntil DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Favorite {
+  id         String   @id @default(cuid())
+  userId     String
+  targetType String
+  targetId   String
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, targetType, targetId])
+}
+
+model SavedView {
+  id        String   @id @default(cuid())
+  listId    String
+  name      String
+  type      String   @default("list")
+  config    String   @default("{}")
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  list List @relation(fields: [listId], references: [id], onDelete: Cascade)
+}

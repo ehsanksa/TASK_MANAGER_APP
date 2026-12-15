@@ -1,0 +1,117 @@
+import { NextResponse } from "next/server";
+import { Priority, StatusCategory } from "@prisma/client";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { publicUserSelect } from "@/lib/hierarchy";
+import { getOrgIdFromTask, requireOrgMembership } from "@/lib/api-helpers";
+
+const bulkSchema = z.object({
+  orgId: z.string().min(1),
+  ids: z.array(z.string()).min(1),
+  statusId: z.string().optional().nullable(),
+  assigneeIds: z.array(z.string()).optional(),
+  priority: z.nativeEnum(Priority).optional(),
+  dueDate: z.string().optional().nullable(),
+});
+
+export async function PATCH(request: Request) {
+  try {
+    const body = await request.json();
+    const parsed = bulkSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Invalid input" },
+        { status: 400 }
+      );
+    }
+
+    const access = await requireOrgMembership(parsed.data.orgId, "edit");
+    if ("error" in access) return access.error;
+
+    const tasks = await prisma.task.findMany({
+      where: { id: { in: parsed.data.ids } },
+      select: { id: true, listId: true },
+    });
+
+    if (tasks.length !== parsed.data.ids.length) {
+      return NextResponse.json({ error: "One or more tasks were not found" }, { status: 404 });
+    }
+
+    for (const task of tasks) {
+      const orgId = await getOrgIdFromTask(task.id);
+      if (orgId !== parsed.data.orgId) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+    }
+
+    let completedAt: Date | null | undefined;
+    if (parsed.data.statusId) {
+      const status = await prisma.status.findUnique({ where: { id: parsed.data.statusId } });
+      if (
+        status &&
+        (status.category === StatusCategory.DONE || status.category === StatusCategory.CLOSED)
+      ) {
+        completedAt = new Date();
+      } else {
+        completedAt = null;
+      }
+    } else if (parsed.data.statusId === null) {
+      completedAt = null;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      for (const taskId of parsed.data.ids) {
+        const data: Record<string, unknown> = {};
+        if (parsed.data.statusId !== undefined) {
+          data.statusId = parsed.data.statusId;
+          if (completedAt !== undefined) data.completedAt = completedAt;
+        }
+        if (parsed.data.priority !== undefined) data.priority = parsed.data.priority;
+        if (parsed.data.dueDate !== undefined) {
+          data.dueDate = parsed.data.dueDate ? new Date(parsed.data.dueDate) : null;
+        }
+
+        if (Object.keys(data).length) {
+          await tx.task.update({ where: { id: taskId }, data });
+        }
+
+        if (parsed.data.assigneeIds) {
+          await tx.taskAssignee.deleteMany({ where: { taskId } });
+          if (parsed.data.assigneeIds.length) {
+            await tx.taskAssignee.createMany({
+              data: parsed.data.assigneeIds.map((userId) => ({ taskId, userId })),
+            });
+          }
+        }
+
+        await tx.activity.create({
+          data: {
+            taskId,
+            orgId: parsed.data.orgId,
+            actorId: access.session.user.id,
+            action: "bulk_updated",
+            details: JSON.stringify({
+              statusId: parsed.data.statusId,
+              assigneeIds: parsed.data.assigneeIds,
+              priority: parsed.data.priority,
+              dueDate: parsed.data.dueDate,
+            }),
+          },
+        });
+      }
+    });
+
+    const updated = await prisma.task.findMany({
+      where: { id: { in: parsed.data.ids } },
+      include: {
+        status: true,
+        assignees: { include: { user: { select: publicUserSelect } } },
+      },
+    });
+
+    return NextResponse.json(updated);
+  } catch (error) {
+    console.error("bulk update tasks error", error);
+    return NextResponse.json({ error: "Could not update tasks" }, { status: 500 });
+  }
+}
