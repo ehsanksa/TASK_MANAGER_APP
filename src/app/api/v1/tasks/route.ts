@@ -1,12 +1,13 @@
 import { NotificationType, Priority, Prisma } from "@prisma/client";
 import { z } from "zod";
+import { work } from "@/infrastructure/composition/work";
+import { domainErrorApiCode, domainErrorStatus } from "@/interfaces/http/domain-error";
 import { prisma } from "@/lib/prisma";
 import { apiError, authorizeApiKey, finish, invalidBody } from "@/lib/api-keys";
 import { getOrgIdFromList } from "@/lib/api-helpers";
 import { writeAudit } from "@/lib/audit";
 import { notifyTaskUsers } from "@/lib/notify";
 import { activeOrgTaskWhere } from "@/lib/org-tasks";
-import { assigneesBelongToOrg } from "@/lib/org-members";
 import { publicTaskInclude, toPublicTask } from "@/lib/public-task";
 
 const isoDate = z.string().refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date");
@@ -83,58 +84,30 @@ export async function POST(request: Request) {
     return finish(access, request, 400, invalidBody(parsed.error));
   }
 
-  const listOrgId = await getOrgIdFromList(parsed.data.listId);
-  if (listOrgId !== access.key.organizationId) {
-    return finish(access, request, 404, apiError("List not found", "not_found"));
-  }
-
-  const assigneeIds = parsed.data.assigneeIds ?? [];
-  if (!(await assigneesBelongToOrg(access.key.organizationId, assigneeIds))) {
-    return finish(access, request, 400, apiError("Assignees must be members of this organization", "bad_request"));
-  }
-
-  let statusId = parsed.data.statusId ?? null;
-  if (statusId) {
-    const status = await prisma.status.findUnique({ where: { id: statusId } });
-    if (!status || status.listId !== parsed.data.listId) {
-      return finish(access, request, 400, apiError("Invalid status for list", "bad_request"));
-    }
-  } else {
-    const defaultStatus = await prisma.status.findFirst({
-      where: { listId: parsed.data.listId },
-      orderBy: { sortOrder: "asc" },
-    });
-    statusId = defaultStatus?.id ?? null;
-  }
-
-  const maxSort = await prisma.task.aggregate({
-    where: { listId: parsed.data.listId, parentId: null },
-    _max: { sortOrder: true },
+  const created = await work.createTask({
+    organizationId: access.key.organizationId,
+    actorId: access.key.createdById,
+    listId: parsed.data.listId,
+    title: parsed.data.title,
+    description: parsed.data.description,
+    priority: parsed.data.priority,
+    statusId: parsed.data.statusId,
+    dueDate: parsed.data.dueDate,
+    startDate: parsed.data.startDate,
+    assigneeIds: parsed.data.assigneeIds,
+    source: "api",
   });
+  if (!created.ok) {
+    return finish(
+      access,
+      request,
+      domainErrorStatus(created.error),
+      apiError(created.error.message, domainErrorApiCode(created.error))
+    );
+  }
 
-  const task = await prisma.task.create({
-    data: {
-      listId: parsed.data.listId,
-      title: parsed.data.title,
-      description: parsed.data.description || null,
-      priority: parsed.data.priority || Priority.NORMAL,
-      statusId,
-      dueDate: parsed.data.dueDate ? new Date(parsed.data.dueDate) : null,
-      startDate: parsed.data.startDate ? new Date(parsed.data.startDate) : null,
-      sortOrder: (maxSort._max.sortOrder ?? -1) + 1,
-      creatorId: access.key.createdById,
-      assignees: assigneeIds.length ? { create: assigneeIds.map((userId) => ({ userId })) } : undefined,
-      activities: {
-        create: {
-          actorId: access.key.createdById,
-          orgId: access.key.organizationId,
-          action: "created",
-          details: JSON.stringify({ title: parsed.data.title, via: "api" }),
-        },
-      },
-    },
-    include: publicTaskInclude,
-  });
+  const task = await prisma.task.findUnique({ where: { id: created.value.id }, include: publicTaskInclude });
+  if (!task) return finish(access, request, 500, apiError("Could not create task", "error"));
 
   await writeAudit({
     organizationId: access.key.organizationId,
@@ -145,13 +118,13 @@ export async function POST(request: Request) {
     metadata: { apiKeyId: access.key.id, title: task.title },
   });
 
-  if (assigneeIds.length) {
+  if (created.value.assigneeIds.length) {
     const actor = await prisma.user.findUnique({
       where: { id: access.key.createdById },
       select: { name: true },
     });
     await notifyTaskUsers({
-      userIds: assigneeIds,
+      userIds: created.value.assigneeIds,
       actorId: access.key.createdById,
       orgId: access.key.organizationId,
       taskId: task.id,

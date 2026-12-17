@@ -44,6 +44,10 @@ export function LoginForm() {
     });
     setLoading(false);
     if (result?.error) {
+      if (result.code === "rate_limited") {
+        setError("Too many attempts. Try again later.");
+        return;
+      }
       setError("Invalid email or password");
       setFieldErrors({ password: "Check your password and try again" });
       return;

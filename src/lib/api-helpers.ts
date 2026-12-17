@@ -1,24 +1,12 @@
 import { NextResponse } from "next/server";
-import { Role, StatusCategory } from "@prisma/client";
+import { Role } from "@prisma/client";
+import { slugify } from "@/domain/shared/slug";
+import { DEFAULT_LIST_STATUSES, DEFAULT_LIST_VIEWS } from "@/domain/work/list-template";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { can, type Action } from "@/lib/permissions";
 
-export const DEFAULT_LIST_STATUSES = [
-  { name: "To Do", color: "#64748B", category: StatusCategory.NOT_STARTED, sortOrder: 0 },
-  { name: "In Progress", color: "#2563EB", category: StatusCategory.ACTIVE, sortOrder: 1 },
-  { name: "Review", color: "#F59E0B", category: StatusCategory.ACTIVE, sortOrder: 2 },
-  { name: "Completed", color: "#16A34A", category: StatusCategory.DONE, sortOrder: 3 },
-] as const;
-
-export function slugify(value: string) {
-  const base = value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return base || "organization";
-}
+export { slugify, DEFAULT_LIST_STATUSES };
 
 export async function uniqueOrgSlug(name: string) {
   const base = slugify(name);
@@ -118,10 +106,6 @@ export async function createDefaultStatuses(listId: string) {
     })),
   });
   await prisma.savedView.createMany({
-    data: [
-      { listId, name: "List", type: "list", isDefault: true },
-      { listId, name: "Board", type: "board" },
-      { listId, name: "Table", type: "table" },
-    ],
+    data: DEFAULT_LIST_VIEWS.map((view) => ({ listId, ...view })),
   });
 }

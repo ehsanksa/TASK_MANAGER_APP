@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { parseCalendarDate } from "@/domain/shared/calendar-date";
 import { prisma } from "@/lib/prisma";
 import { apiError, authorizeApiKey, finish, invalidBody } from "@/lib/api-keys";
 import { writeAudit } from "@/lib/audit";
@@ -15,15 +16,6 @@ const createSchema = z.object({
   taskId: z.string().min(1).nullable().optional(),
   userId: z.string().min(1).optional(),
 });
-
-function utcDate(value: string) {
-  const [year, month, dayOfMonth] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, dayOfMonth));
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== dayOfMonth) {
-    return null;
-  }
-  return date;
-}
 
 async function memberUserId(organizationId: string, userId: string) {
   const membership = await prisma.membership.findUnique({
@@ -46,8 +38,8 @@ export async function GET(request: Request) {
   const to = searchParams.get("to");
   const orgId = access.key.organizationId;
 
-  const fromDate = from ? utcDate(from) : null;
-  const toDate = to ? utcDate(to) : null;
+  const fromDate = from ? parseCalendarDate(from) : null;
+  const toDate = to ? parseCalendarDate(to) : null;
   if ((from && !fromDate) || (to && !toDate)) {
     return finish(access, request, 400, apiError("Dates must be YYYY-MM-DD", "bad_request"));
   }
@@ -112,7 +104,7 @@ export async function POST(request: Request) {
     return finish(access, request, 400, invalidBody(parsed.error));
   }
 
-  const workDate = utcDate(parsed.data.workDate);
+  const workDate = parseCalendarDate(parsed.data.workDate);
   if (!workDate) return finish(access, request, 400, apiError("Invalid date", "bad_request"));
 
   const orgId = access.key.organizationId;

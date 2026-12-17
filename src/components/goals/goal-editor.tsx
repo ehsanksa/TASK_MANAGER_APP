@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { goalProgressPercent } from "@/domain/work/goal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -61,12 +62,7 @@ export function GoalEditor({
     return true;
   }
 
-  const percent = (() => {
-    const nextTarget = Number(target);
-    const nextCurrent = Number(current);
-    if (!Number.isFinite(nextTarget) || nextTarget <= 0 || !Number.isFinite(nextCurrent)) return 0;
-    return Math.min(100, Math.round((nextCurrent / nextTarget) * 100));
-  })();
+  const percent = goalProgressPercent(Number(current), Number(target));
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4 md:p-6">

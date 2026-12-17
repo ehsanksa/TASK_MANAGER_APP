@@ -1,13 +1,9 @@
 import { Role } from "@prisma/client";
+import { parseEmailList } from "@/domain/shared/email-list";
 import { prisma } from "@/lib/prisma";
 
 export function parseEmails(value: unknown): string[] {
-  const raw = Array.isArray(value) ? value.join("\n") : String(value ?? "");
-  const emails = raw
-    .split(/[\s,;]+/)
-    .map((part) => part.trim().toLowerCase())
-    .filter((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
-  return [...new Set(emails)];
+  return parseEmailList(value);
 }
 
 export async function acceptInvitations(userId: string, email: string) {

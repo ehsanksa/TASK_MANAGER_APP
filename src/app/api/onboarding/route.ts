@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Role, StatusCategory } from "@prisma/client";
+import { Role } from "@prisma/client";
+import { DEFAULT_LIST_STATUSES, DEFAULT_LIST_VIEWS } from "@/domain/work/list-template";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { uniqueOrgSlug } from "@/lib/api-helpers";
@@ -62,21 +63,8 @@ export async function POST(request: NextRequest) {
       folderId: folder.id,
       name: "Tasks",
       color: "#6366F1",
-      statuses: {
-        create: [
-          { name: "To Do", color: "#64748B", category: StatusCategory.NOT_STARTED, sortOrder: 0 },
-          { name: "In Progress", color: "#2563EB", category: StatusCategory.ACTIVE, sortOrder: 1 },
-          { name: "Review", color: "#F59E0B", category: StatusCategory.ACTIVE, sortOrder: 2 },
-          { name: "Completed", color: "#16A34A", category: StatusCategory.DONE, sortOrder: 3 },
-        ],
-      },
-      views: {
-        create: [
-          { name: "List", type: "list", isDefault: true },
-          { name: "Board", type: "board" },
-          { name: "Table", type: "table" },
-        ],
-      },
+      statuses: { create: DEFAULT_LIST_STATUSES },
+      views: { create: DEFAULT_LIST_VIEWS.map((view) => ({ ...view })) },
     },
   });
 

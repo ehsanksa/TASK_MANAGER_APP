@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { Priority, StatusCategory } from "@prisma/client";
+import { Priority } from "@prisma/client";
+import { parseInstant } from "@/domain/shared/instant";
+import { completionTimestamp } from "@/domain/work/status";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { publicUserSelect } from "@/lib/hierarchy";
@@ -52,16 +54,20 @@ export async function PATCH(request: Request) {
     let completedAt: Date | null | undefined;
     if (parsed.data.statusId) {
       const status = await prisma.status.findUnique({ where: { id: parsed.data.statusId } });
-      if (
-        status &&
-        (status.category === StatusCategory.DONE || status.category === StatusCategory.CLOSED)
-      ) {
-        completedAt = new Date();
-      } else {
-        completedAt = null;
+      if (!status || tasks.some((task) => task.listId !== status.listId)) {
+        return NextResponse.json({ error: "Invalid status for list" }, { status: 400 });
       }
+      completedAt = completionTimestamp(status.category, new Date());
     } else if (parsed.data.statusId === null) {
       completedAt = null;
+    }
+
+    let dueDate: Date | null | undefined;
+    if (parsed.data.dueDate === null || parsed.data.dueDate === "") dueDate = null;
+    else if (parsed.data.dueDate !== undefined) {
+      const parsedDate = parseInstant(parsed.data.dueDate);
+      if (!parsedDate) return NextResponse.json({ error: "Invalid date" }, { status: 400 });
+      dueDate = parsedDate;
     }
 
     await prisma.$transaction(async (tx) => {
@@ -72,9 +78,7 @@ export async function PATCH(request: Request) {
           if (completedAt !== undefined) data.completedAt = completedAt;
         }
         if (parsed.data.priority !== undefined) data.priority = parsed.data.priority;
-        if (parsed.data.dueDate !== undefined) {
-          data.dueDate = parsed.data.dueDate ? new Date(parsed.data.dueDate) : null;
-        }
+        if (dueDate !== undefined) data.dueDate = dueDate;
 
         if (Object.keys(data).length) {
           await tx.task.update({ where: { id: taskId }, data });

@@ -1,15 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { StatusCategory } from "@prisma/client";
+import { placeList } from "@/domain/organization/list-placement";
+import { DEFAULT_LIST_STATUSES, DEFAULT_LIST_VIEWS } from "@/domain/work/list-template";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { can } from "@/lib/permissions";
-
-const DEFAULT_STATUSES = [
-  { name: "To Do", color: "#64748B", category: StatusCategory.NOT_STARTED, sortOrder: 0 },
-  { name: "In Progress", color: "#2563EB", category: StatusCategory.ACTIVE, sortOrder: 1 },
-  { name: "Review", color: "#F59E0B", category: StatusCategory.ACTIVE, sortOrder: 2 },
-  { name: "Completed", color: "#16A34A", category: StatusCategory.DONE, sortOrder: 3 },
-];
 
 async function resolveListTargetOrg(folderId?: string, spaceId?: string) {
   if (folderId) {
@@ -37,8 +31,12 @@ export async function POST(request: NextRequest) {
   if (!name?.trim() || (!folderId && !spaceId)) {
     return NextResponse.json({ error: "name and folderId or spaceId required" }, { status: 400 });
   }
+  const placement = placeList(spaceId, folderId);
+  if (!placement.ok) {
+    return NextResponse.json({ error: placement.error.message }, { status: 400 });
+  }
 
-  const organizationId = await resolveListTargetOrg(folderId, spaceId);
+  const organizationId = await resolveListTargetOrg(placement.value.folderId ?? undefined, placement.value.spaceId ?? undefined);
   if (!organizationId) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -58,17 +56,11 @@ export async function POST(request: NextRequest) {
   const list = await prisma.list.create({
     data: {
       name: name.trim(),
-      folderId: folderId || null,
-      spaceId: spaceId || null,
+      folderId: placement.value.folderId,
+      spaceId: placement.value.spaceId,
       color: color || "#6366F1",
-      statuses: { create: DEFAULT_STATUSES },
-      views: {
-        create: [
-          { name: "List", type: "list", isDefault: true },
-          { name: "Board", type: "board" },
-          { name: "Table", type: "table" },
-        ],
-      },
+      statuses: { create: DEFAULT_LIST_STATUSES },
+      views: { create: DEFAULT_LIST_VIEWS.map((view) => ({ ...view })) },
     },
   });
 

@@ -3,9 +3,9 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signIn } from "next-auth/react";
 import { toast } from "sonner";
 import { CheckSquare, Loader2 } from "lucide-react";
+import { passwordIssue } from "@/domain/identity/password";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -32,7 +32,10 @@ export default function RegisterPage() {
     if (!email.trim()) next.email = "Email is required";
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) next.email = "Enter a valid email";
     if (!password) next.password = "Password is required";
-    else if (password.length < 8) next.password = "Password must be at least 8 characters";
+    else {
+      const issue = passwordIssue(password);
+      if (issue) next.password = issue;
+    }
     if (!acceptedTerms) next.terms = "Please accept the terms to continue";
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -60,20 +63,8 @@ export default function RegisterPage() {
         return;
       }
 
-      const result = await signIn("credentials", {
-        email: email.trim().toLowerCase(),
-        password,
-        redirect: false,
-      });
-      if (result?.error) {
-        toast.success("Account created. Please sign in.");
-        router.push("/auth/login");
-        return;
-      }
-
-      toast.success("Account created");
-      router.push("/onboarding/organization");
-      router.refresh();
+      toast.success("If this email is new, you can sign in. If you already have an account, use that password.");
+      router.push("/auth/login");
     } catch {
       setErrors({ form: "Something went wrong. Please try again." });
       toast.error("Could not create account");
@@ -133,7 +124,7 @@ export default function RegisterPage() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 8 characters"
+              placeholder="8+ characters, upper, lower, and a number"
               autoComplete="new-password"
               aria-invalid={Boolean(errors.password)}
             />

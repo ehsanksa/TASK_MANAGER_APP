@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { work } from "@/infrastructure/composition/work";
+import { domainErrorStatus } from "@/interfaces/http/domain-error";
 import { requireOrgMembership } from "@/lib/api-helpers";
 
 const patchSchema = z.object({
@@ -13,13 +14,6 @@ const patchSchema = z.object({
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   archived: z.boolean().optional(),
 });
-
-function utcDate(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
-  return date;
-}
 
 type RouteContext = { params: Promise<{ goalId: string }> };
 
@@ -35,33 +29,20 @@ export async function PATCH(request: Request, context: RouteContext) {
   const access = await requireOrgMembership(parsed.data.orgId, action);
   if ("error" in access) return access.error;
 
-  const existing = await prisma.goal.findFirst({
-    where: {
-      id: goalId,
-      organizationId: parsed.data.orgId,
-      archived: parsed.data.archived === false ? true : false,
-    },
+  const revised = await work.reviseGoal({
+    organizationId: parsed.data.orgId,
+    goalId,
+    actorId: access.session.user.id,
+    title: parsed.data.title,
+    description: parsed.data.description,
+    target: parsed.data.target,
+    current: parsed.data.current,
+    unit: parsed.data.unit,
+    dueDate: parsed.data.dueDate,
+    archived: parsed.data.archived,
   });
-  if (!existing) return NextResponse.json({ error: "Goal not found" }, { status: 404 });
-
-  let dueDate: Date | null | undefined;
-  if (parsed.data.dueDate === null) dueDate = null;
-  if (typeof parsed.data.dueDate === "string") {
-    dueDate = utcDate(parsed.data.dueDate);
-    if (!dueDate) return NextResponse.json({ error: "Invalid date" }, { status: 400 });
+  if (!revised.ok) {
+    return NextResponse.json({ error: revised.error.message }, { status: domainErrorStatus(revised.error) });
   }
-
-  const goal = await prisma.goal.update({
-    where: { id: goalId },
-    data: {
-      title: parsed.data.title,
-      description: parsed.data.description,
-      target: parsed.data.target,
-      current: parsed.data.current,
-      unit: parsed.data.unit,
-      dueDate,
-      archived: parsed.data.archived,
-    },
-  });
-  return NextResponse.json(goal);
+  return NextResponse.json(revised.value);
 }

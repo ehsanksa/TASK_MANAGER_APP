@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { NotificationType, Priority, Prisma } from "@prisma/client";
 import { z } from "zod";
+import { domainErrorStatus } from "@/interfaces/http/domain-error";
+import { work } from "@/infrastructure/composition/work";
 import { prisma } from "@/lib/prisma";
 import { taskInclude } from "@/lib/hierarchy";
 import { getOrgIdFromList, requireOrgMembership } from "@/lib/api-helpers";
 import { notifyTaskUsers } from "@/lib/notify";
-import { assigneesBelongToOrg } from "@/lib/org-members";
 
 const createSchema = z.object({
   orgId: z.string().min(1),
@@ -97,57 +98,31 @@ export async function POST(request: Request) {
     const access = await requireOrgMembership(parsed.data.orgId, "create");
     if ("error" in access) return access.error;
 
-    if (parsed.data.assigneeIds?.length && !(await assigneesBelongToOrg(parsed.data.orgId, parsed.data.assigneeIds))) {
-      return NextResponse.json({ error: "Assignees must be members of this organization" }, { status: 400 });
+    const created = await work.createTask({
+      organizationId: parsed.data.orgId,
+      actorId: access.session.user.id,
+      listId: parsed.data.listId,
+      title: parsed.data.title,
+      description: parsed.data.description,
+      priority: parsed.data.priority,
+      statusId: parsed.data.statusId,
+      dueDate: parsed.data.dueDate,
+      startDate: parsed.data.startDate,
+      assigneeIds: parsed.data.assigneeIds,
+      parentId: parsed.data.parentId,
+      tags: parsed.data.tags,
+      source: "app",
+    });
+    if (!created.ok) {
+      return NextResponse.json({ error: created.error.message }, { status: domainErrorStatus(created.error) });
     }
 
-    let statusId = parsed.data.statusId || null;
-    if (!statusId) {
-      const defaultStatus = await prisma.status.findFirst({
-        where: { listId: parsed.data.listId },
-        orderBy: { sortOrder: "asc" },
-      });
-      statusId = defaultStatus?.id ?? null;
-    }
+    const task = await prisma.task.findUnique({ where: { id: created.value.id }, include: taskInclude });
+    if (!task) return NextResponse.json({ error: "Could not create task" }, { status: 500 });
 
-    const maxSort = await prisma.task.aggregate({
-      where: { listId: parsed.data.listId, parentId: parsed.data.parentId || null },
-      _max: { sortOrder: true },
-    });
-
-    const task = await prisma.task.create({
-      data: {
-        listId: parsed.data.listId,
-        title: parsed.data.title,
-        description: parsed.data.description || null,
-        priority: parsed.data.priority || Priority.NORMAL,
-        statusId,
-        parentId: parsed.data.parentId || null,
-        dueDate: parsed.data.dueDate ? new Date(parsed.data.dueDate) : null,
-        startDate: parsed.data.startDate ? new Date(parsed.data.startDate) : null,
-        tags: JSON.stringify(parsed.data.tags || []),
-        sortOrder: (maxSort._max.sortOrder ?? -1) + 1,
-        creatorId: access.session.user.id,
-        assignees: parsed.data.assigneeIds?.length
-          ? {
-              create: parsed.data.assigneeIds.map((userId) => ({ userId })),
-            }
-          : undefined,
-        activities: {
-          create: {
-            actorId: access.session.user.id,
-            orgId: parsed.data.orgId,
-            action: "created",
-            details: JSON.stringify({ title: parsed.data.title }),
-          },
-        },
-      },
-      include: taskInclude,
-    });
-
-    if (parsed.data.assigneeIds?.length) {
+    if (created.value.assigneeIds.length) {
       await notifyTaskUsers({
-        userIds: parsed.data.assigneeIds,
+        userIds: created.value.assigneeIds,
         actorId: access.session.user.id,
         orgId: parsed.data.orgId,
         taskId: task.id,

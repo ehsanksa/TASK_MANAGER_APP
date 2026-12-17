@@ -1,9 +1,11 @@
-import { createHash, randomBytes } from "crypto";
+import { randomBytes } from "crypto";
 import { NextResponse } from "next/server";
+import { apiAccess } from "@/infrastructure/composition/access";
+import { assembleApiKey, hashApiKey } from "@/infrastructure/security/api-key-codec";
 import { prisma } from "@/lib/prisma";
-import { API_RATE_LIMIT, API_RATE_WINDOW_MS, API_SCOPES, type ApiScope } from "@/lib/api-scopes";
+import { type ApiScope } from "@/lib/api-scopes";
 
-export { API_SCOPES, type ApiScope } from "@/lib/api-scopes";
+export { API_SCOPES, parseScopes, type ApiScope } from "@/lib/api-scopes";
 
 export type RateInfo = {
   limit: number;
@@ -22,27 +24,16 @@ export type ApiAccess = {
   };
   /** Requests remaining before this request is recorded. */
   rate: RateInfo;
+  /** Log row reserved for this request. `finish` writes the final status onto it. */
+  reservationId: string;
 };
 
-export function hashApiKey(token: string) {
-  return createHash("sha256").update(token).digest("hex");
-}
+export { hashApiKey };
 
 export function generateApiKey() {
   const prefix = randomBytes(4).toString("hex");
   const secret = randomBytes(24).toString("hex");
-  const token = `tm_${prefix}_${secret}`;
-  return { token, prefix, hash: hashApiKey(token) };
-}
-
-export function parseScopes(value: string): ApiScope[] {
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((scope): scope is ApiScope => API_SCOPES.includes(scope as ApiScope));
-  } catch {
-    return [];
-  }
+  return assembleApiKey(prefix, secret);
 }
 
 export function apiError(message: string, code: string) {
@@ -73,90 +64,49 @@ function unauthorized() {
   return response;
 }
 
-function rateReset() {
-  return Math.ceil((Date.now() + API_RATE_WINDOW_MS) / 1000);
-}
-
 export async function authorizeApiKey(request: Request, scope?: ApiScope) {
-  const header = request.headers.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
-  if (!token.startsWith("tm_")) {
-    return { error: unauthorized() } as const;
-  }
+  const decision = await apiAccess.decide({
+    authorizationHeader: request.headers.get("authorization"),
+    scope,
+    method: request.method,
+    path: new URL(request.url).pathname,
+    now: new Date(),
+  });
 
-  const key = await prisma.apiKey.findUnique({ where: { keyHash: hashApiKey(token) } });
-  if (!key || key.revokedAt) {
-    return { error: unauthorized() } as const;
-  }
+  if (decision.outcome === "unauthorized") return { error: unauthorized() } as const;
 
-  const since = new Date(Date.now() - API_RATE_WINDOW_MS);
-  const path = new URL(request.url).pathname;
-  const [recent] = await Promise.all([
-    prisma.apiRequestLog.count({
-      where: { apiKeyId: key.id, createdAt: { gte: since } },
-    }),
-    prisma.apiKey.update({ where: { id: key.id }, data: { lastUsedAt: new Date() } }),
-  ]);
-  const reset = rateReset();
-
-  if (recent >= API_RATE_LIMIT) {
-    await prisma.apiRequestLog.create({
-      data: { apiKeyId: key.id, method: request.method, path, status: 429 },
-    });
+  if (decision.outcome === "rate_limited") {
     const response = NextResponse.json(apiError("Rate limit exceeded", "rate_limited"), { status: 429 });
-    applyRateHeaders(
-      response,
-      { limit: API_RATE_LIMIT, remaining: 0, reset },
-      Math.ceil(API_RATE_WINDOW_MS / 1000)
-    );
+    applyRateHeaders(response, decision.rate, decision.rate.retryAfterSeconds);
     return { error: response } as const;
   }
 
-  if (scope && !parseScopes(key.scopes).includes(scope)) {
-    await prisma.apiRequestLog.create({
-      data: { apiKeyId: key.id, method: request.method, path, status: 403 },
-    });
-    const response = NextResponse.json(apiError("This key cannot perform that action", "forbidden"), {
-      status: 403,
-    });
-    applyRateHeaders(response, {
-      limit: API_RATE_LIMIT,
-      remaining: Math.max(0, API_RATE_LIMIT - recent - 1),
-      reset,
-    });
+  if (decision.outcome === "forbidden") {
+    const response = NextResponse.json(apiError("This key cannot perform that action", "forbidden"), { status: 403 });
+    applyRateHeaders(response, decision.rate);
     return { error: response } as const;
   }
 
   return {
-    key: {
-      id: key.id,
-      organizationId: key.organizationId,
-      createdById: key.createdById,
-      scopes: key.scopes,
-      name: key.name,
-      prefix: key.prefix,
-    },
+    key: decision.key,
     rate: {
-      limit: API_RATE_LIMIT,
-      remaining: API_RATE_LIMIT - recent,
-      reset,
+      limit: decision.rate.limit,
+      remaining: decision.rate.remaining,
+      reset: decision.rate.reset,
     },
+    reservationId: decision.reservationId,
   } as const;
 }
 
-export async function recordApiRequest(apiKeyId: string, request: Request, status: number) {
-  await prisma.apiRequestLog.create({
+export async function finish(access: ApiAccess, request: Request, status: number, body: unknown) {
+  await prisma.apiRequestLog.update({
+    where: { id: access.reservationId },
     data: {
-      apiKeyId,
+      status,
       method: request.method,
       path: new URL(request.url).pathname,
-      status,
     },
   });
-}
-
-export async function finish(access: ApiAccess, request: Request, status: number, body: unknown) {
-  await recordApiRequest(access.key.id, request, status);
   const response = NextResponse.json(body, { status });
   applyRateHeaders(response, {
     ...access.rate,
