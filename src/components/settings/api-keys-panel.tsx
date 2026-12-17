@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { API_SCOPE_LABELS, API_SCOPES, type ApiScope } from "@/lib/api-scopes";
 
 type ApiKeyRow = {
   id: string;
@@ -15,20 +16,20 @@ type ApiKeyRow = {
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  requestsLast24h: number;
 };
 
 export function ApiKeysPanel({ orgId, initialKeys }: { orgId: string; initialKeys: ApiKeyRow[] }) {
   const router = useRouter();
   const [name, setName] = useState("");
-  const [read, setRead] = useState(true);
-  const [write, setWrite] = useState(false);
+  const [selectedScopes, setSelectedScopes] = useState<Partial<Record<ApiScope, boolean>>>({ "tasks:read": true });
   const [saving, setSaving] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [keys, setKeys] = useState(initialKeys);
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
-    const scopes = [read ? "tasks:read" : null, write ? "tasks:write" : null].filter(Boolean);
+    const scopes = API_SCOPES.filter((scope) => selectedScopes[scope]);
     if (!name.trim() || !scopes.length) {
       toast.error(scopes.length ? "Name the key" : "Choose at least one scope");
       return;
@@ -46,7 +47,7 @@ export function ApiKeysPanel({ orgId, initialKeys }: { orgId: string; initialKey
       return;
     }
     setToken(data.token);
-    setKeys((current) => [data.key, ...current]);
+    setKeys((current) => [{ ...data.key, requestsLast24h: data.key.requestsLast24h ?? 0 }, ...current]);
     setName("");
     router.refresh();
   }
@@ -86,14 +87,22 @@ export function ApiKeysPanel({ orgId, initialKeys }: { orgId: string; initialKey
         </div>
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Scopes</legend>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={read} onChange={(event) => setRead(event.target.checked)} />
-            Read tasks
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={write} onChange={(event) => setWrite(event.target.checked)} />
-            Create and update tasks
-          </label>
+          {API_SCOPES.map((scope) => (
+            <label key={scope} className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={Boolean(selectedScopes[scope])}
+                onChange={(event) =>
+                  setSelectedScopes((current) => ({ ...current, [scope]: event.target.checked }))
+                }
+              />
+              <span>
+                {API_SCOPE_LABELS[scope]}
+                <span className="ml-2 font-mono text-xs text-muted-foreground">{scope}</span>
+              </span>
+            </label>
+          ))}
         </fieldset>
         <Button type="submit" disabled={saving}>
           {saving ? "Creating..." : "Create key"}
@@ -120,6 +129,7 @@ export function ApiKeysPanel({ orgId, initialKeys }: { orgId: string; initialKey
               <th className="px-3 py-2">Prefix</th>
               <th className="px-3 py-2">Scopes</th>
               <th className="px-3 py-2">Last used</th>
+              <th className="px-3 py-2">24h</th>
               <th className="px-3 py-2" />
             </tr>
           </thead>
@@ -133,6 +143,7 @@ export function ApiKeysPanel({ orgId, initialKeys }: { orgId: string; initialKey
                   <td className="px-3 py-2 text-muted-foreground">
                     {key.revokedAt ? "Revoked" : key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleString() : "Never"}
                   </td>
+                  <td className="px-3 py-2 tabular-nums text-muted-foreground">{key.requestsLast24h ?? 0}</td>
                   <td className="px-3 py-2 text-right">
                     {key.revokedAt ? null : (
                       <Button type="button" variant="outline" size="sm" onClick={() => revoke(key.id)}>
@@ -144,7 +155,7 @@ export function ApiKeysPanel({ orgId, initialKeys }: { orgId: string; initialKey
               ))
             ) : (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-muted-foreground">
+                <td colSpan={6} className="px-3 py-6 text-muted-foreground">
                   No API keys yet.
                 </td>
               </tr>

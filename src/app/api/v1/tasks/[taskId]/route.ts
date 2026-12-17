@@ -1,20 +1,21 @@
-import { NextResponse } from "next/server";
 import { Priority, StatusCategory } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { authorizeApiKey, recordApiRequest } from "@/lib/api-keys";
+import { apiError, authorizeApiKey, finish, invalidBody } from "@/lib/api-keys";
 import { getOrgIdFromTask } from "@/lib/api-helpers";
 import { writeAudit } from "@/lib/audit";
 import { assigneesBelongToOrg } from "@/lib/org-members";
 import { publicTaskInclude, toPublicTask } from "@/lib/public-task";
+
+const isoDate = z.string().refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date");
 
 const patchSchema = z.object({
   title: z.string().trim().min(1).max(500).optional(),
   description: z.string().nullable().optional(),
   priority: z.nativeEnum(Priority).optional(),
   statusId: z.string().nullable().optional(),
-  dueDate: z.string().nullable().optional(),
-  startDate: z.string().nullable().optional(),
+  dueDate: isoDate.nullable().optional(),
+  startDate: isoDate.nullable().optional(),
   progress: z.number().int().min(0).max(100).optional(),
   estimateMin: z.number().int().min(0).max(100000).nullable().optional(),
   assigneeIds: z.array(z.string()).optional(),
@@ -23,22 +24,17 @@ const patchSchema = z.object({
 
 type RouteContext = { params: Promise<{ taskId: string }> };
 
-async function reply(apiKeyId: string, request: Request, status: number, body: unknown) {
-  await recordApiRequest(apiKeyId, request, status);
-  return NextResponse.json(body, { status });
-}
-
 export async function GET(request: Request, context: RouteContext) {
   const access = await authorizeApiKey(request, "tasks:read");
   if ("error" in access) return access.error;
   const { taskId } = await context.params;
   const orgId = await getOrgIdFromTask(taskId);
   if (orgId !== access.key.organizationId) {
-    return reply(access.key.id, request, 404, { error: "Task not found" });
+    return finish(access, request, 404, apiError("Task not found", "not_found"));
   }
   const task = await prisma.task.findUnique({ where: { id: taskId }, include: publicTaskInclude });
-  if (!task) return reply(access.key.id, request, 404, { error: "Task not found" });
-  return reply(access.key.id, request, 200, { task: toPublicTask(task) });
+  if (!task) return finish(access, request, 404, apiError("Task not found", "not_found"));
+  return finish(access, request, 200, { task: toPublicTask(task) });
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
@@ -47,22 +43,20 @@ export async function PATCH(request: Request, context: RouteContext) {
   const { taskId } = await context.params;
   const orgId = await getOrgIdFromTask(taskId);
   if (orgId !== access.key.organizationId) {
-    return reply(access.key.id, request, 404, { error: "Task not found" });
+    return finish(access, request, 404, apiError("Task not found", "not_found"));
   }
 
   const body = await request.json().catch(() => null);
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
-    return reply(access.key.id, request, 400, {
-      error: parsed.error.issues[0]?.message || "Invalid input",
-    });
+    return finish(access, request, 400, invalidBody(parsed.error));
   }
 
   const existing = await prisma.task.findUnique({ where: { id: taskId } });
-  if (!existing) return reply(access.key.id, request, 404, { error: "Task not found" });
+  if (!existing) return finish(access, request, 404, apiError("Task not found", "not_found"));
 
   if (parsed.data.assigneeIds && !(await assigneesBelongToOrg(orgId, parsed.data.assigneeIds))) {
-    return reply(access.key.id, request, 400, { error: "Assignees must be members of this organization" });
+    return finish(access, request, 400, apiError("Assignees must be members of this organization", "bad_request"));
   }
 
   const data: {
@@ -91,7 +85,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (parsed.data.statusId) {
       const status = await prisma.status.findUnique({ where: { id: parsed.data.statusId } });
       if (!status || status.listId !== existing.listId) {
-        return reply(access.key.id, request, 400, { error: "Invalid status for list" });
+        return finish(access, request, 400, apiError("Invalid status for list", "bad_request"));
       }
       data.statusId = parsed.data.statusId;
       data.completedAt =
@@ -137,5 +131,35 @@ export async function PATCH(request: Request, context: RouteContext) {
     metadata: { apiKeyId: access.key.id, fields: Object.keys(parsed.data) },
   });
 
-  return reply(access.key.id, request, 200, { task: toPublicTask(task) });
+  return finish(access, request, 200, { task: toPublicTask(task) });
+}
+
+export async function DELETE(request: Request, context: RouteContext) {
+  const access = await authorizeApiKey(request, "tasks:write");
+  if ("error" in access) return access.error;
+  const { taskId } = await context.params;
+  const orgId = await getOrgIdFromTask(taskId);
+  if (orgId !== access.key.organizationId) {
+    return finish(access, request, 404, apiError("Task not found", "not_found"));
+  }
+
+  const existing = await prisma.task.findUnique({ where: { id: taskId }, select: { id: true, title: true } });
+  if (!existing) return finish(access, request, 404, apiError("Task not found", "not_found"));
+
+  const child = await prisma.task.findFirst({ where: { parentId: taskId }, select: { id: true } });
+  if (child) {
+    return finish(access, request, 409, apiError("Delete subtasks before deleting this task", "conflict"));
+  }
+
+  await prisma.task.delete({ where: { id: taskId } });
+  await writeAudit({
+    organizationId: orgId,
+    actorId: access.key.createdById,
+    action: "task.deleted",
+    targetType: "task",
+    targetId: taskId,
+    metadata: { apiKeyId: access.key.id, title: existing.title },
+  });
+
+  return finish(access, request, 200, { deleted: true });
 }

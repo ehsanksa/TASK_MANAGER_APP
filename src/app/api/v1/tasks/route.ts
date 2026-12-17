@@ -1,8 +1,7 @@
-import { NextResponse } from "next/server";
 import { NotificationType, Priority, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { authorizeApiKey, recordApiRequest } from "@/lib/api-keys";
+import { apiError, authorizeApiKey, finish, invalidBody } from "@/lib/api-keys";
 import { getOrgIdFromList } from "@/lib/api-helpers";
 import { writeAudit } from "@/lib/audit";
 import { notifyTaskUsers } from "@/lib/notify";
@@ -10,21 +9,18 @@ import { activeOrgTaskWhere } from "@/lib/org-tasks";
 import { assigneesBelongToOrg } from "@/lib/org-members";
 import { publicTaskInclude, toPublicTask } from "@/lib/public-task";
 
+const isoDate = z.string().refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date");
+
 const createSchema = z.object({
   listId: z.string().min(1),
   title: z.string().trim().min(1).max(500),
   description: z.string().optional().nullable(),
   priority: z.nativeEnum(Priority).optional(),
   statusId: z.string().optional().nullable(),
-  dueDate: z.string().optional().nullable(),
-  startDate: z.string().optional().nullable(),
+  dueDate: isoDate.optional().nullable(),
+  startDate: isoDate.optional().nullable(),
   assigneeIds: z.array(z.string()).optional(),
 });
-
-async function reply(apiKeyId: string, request: Request, status: number, body: unknown) {
-  await recordApiRequest(apiKeyId, request, status);
-  return NextResponse.json(body, { status });
-}
 
 export async function GET(request: Request) {
   const access = await authorizeApiKey(request, "tasks:read");
@@ -38,7 +34,7 @@ export async function GET(request: Request) {
   if (listId) {
     const listOrgId = await getOrgIdFromList(listId);
     if (listOrgId !== access.key.organizationId) {
-      return reply(access.key.id, request, 404, { error: "List not found" });
+      return finish(access, request, 404, apiError("List not found", "not_found"));
     }
   }
 
@@ -52,7 +48,7 @@ export async function GET(request: Request) {
       where: { id: cursor, ...activeOrgTaskWhere(access.key.organizationId) },
       select: { id: true, updatedAt: true },
     });
-    if (!current) return reply(access.key.id, request, 400, { error: "Invalid cursor" });
+    if (!current) return finish(access, request, 400, apiError("Invalid cursor", "bad_request"));
     where.AND = [
       {
         OR: [
@@ -71,7 +67,7 @@ export async function GET(request: Request) {
   });
   const page = rows.slice(0, limit);
   const nextCursor = rows.length > limit ? page[page.length - 1]?.id ?? null : null;
-  return reply(access.key.id, request, 200, {
+  return finish(access, request, 200, {
     tasks: page.map(toPublicTask),
     nextCursor,
   });
@@ -84,26 +80,24 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const parsed = createSchema.safeParse(body);
   if (!parsed.success) {
-    return reply(access.key.id, request, 400, {
-      error: parsed.error.issues[0]?.message || "Invalid input",
-    });
+    return finish(access, request, 400, invalidBody(parsed.error));
   }
 
   const listOrgId = await getOrgIdFromList(parsed.data.listId);
   if (listOrgId !== access.key.organizationId) {
-    return reply(access.key.id, request, 404, { error: "List not found" });
+    return finish(access, request, 404, apiError("List not found", "not_found"));
   }
 
   const assigneeIds = parsed.data.assigneeIds ?? [];
   if (!(await assigneesBelongToOrg(access.key.organizationId, assigneeIds))) {
-    return reply(access.key.id, request, 400, { error: "Assignees must be members of this organization" });
+    return finish(access, request, 400, apiError("Assignees must be members of this organization", "bad_request"));
   }
 
   let statusId = parsed.data.statusId ?? null;
   if (statusId) {
     const status = await prisma.status.findUnique({ where: { id: statusId } });
     if (!status || status.listId !== parsed.data.listId) {
-      return reply(access.key.id, request, 400, { error: "Invalid status for list" });
+      return finish(access, request, 400, apiError("Invalid status for list", "bad_request"));
     }
   } else {
     const defaultStatus = await prisma.status.findFirst({
@@ -167,5 +161,5 @@ export async function POST(request: Request) {
     });
   }
 
-  return reply(access.key.id, request, 201, { task: toPublicTask(task) });
+  return finish(access, request, 201, { task: toPublicTask(task) });
 }
